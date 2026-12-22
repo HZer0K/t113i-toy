@@ -1,0 +1,134 @@
+#!/bin/sh
+# Headless access over USB0 OTG: CDC-ACM serial gadget (COM port on the PC).
+# LED: LED25 (gpio38) steady ON as soon as this script starts ("S50 reached").
+#      LED26 bursts A = /tmp/usb-code (see S02gpio-blink header).
+# Logs: /tmp/usb-gadget.log and (when a FAT32 TF card is mounted) /mnt/tf/usb-gadget.log
+#   1 = no UDC in /sys/class/udc
+#   2 = configfs / usb_gadget dir missing
+#   3 = gadget dir mkdir/cd failed
+#   4 = acm.usb0 function create or symlink failed
+#   5 = binding UDC (stuck or failed)
+#   6 = bound OK (PC should enumerate a COM port)
+LOG=/tmp/usb-gadget.log
+TFLOG=/mnt/tf/usb-gadget.log
+: > $LOG
+[ -d /mnt/tf ] && echo "=== usb-gadget log v7 ===" > $TFLOG 2>/dev/null
+log() { s="[$(cut -d' ' -f1 /proc/uptime)] $*"; echo "$s" >> $LOG; echo "<6>usb-gadget: $*" > /dev/kmsg 2>/dev/null; [ -d /mnt/tf ] && echo "$s" >> $TFLOG 2>/dev/null; }
+code() { echo "$1" > /tmp/usb-code; log "CODE=$1 $2"; }
+val() { echo "$2" > /sys/class/gpio/gpio$1/value 2>/dev/null; }
+save() { cp $LOG /root/usb-gadget.log 2>/dev/null; [ -d /mnt/tf ] && { cp $LOG $TFLOG 2>/dev/null; sync; }; sync; }
+
+# ---- S50 reached: LED25 steady on
+val 38 0
+code 1 "start"
+
+if [ -f /etc/t113-usb-gadget.disabled ]; then
+        log "disabled by /etc/t113-usb-gadget.disabled"
+        exit 0
+fi
+
+log "start; udc=[$(ls /sys/class/udc 2>&1 | tr '\n' ' ')]"
+log "configfs in /proc/filesystems: $(grep -c configfs /proc/filesystems)"
+log "mounts(configfs): $(grep configfs /proc/mounts 2>&1)"
+
+# ---- configfs
+if ! grep -q " /sys/kernel/config " /proc/mounts; then
+        mount -t configfs none /sys/kernel/config 2>>$LOG || log "mount configfs failed (maybe already mounted)"
+fi
+if [ ! -d /sys/kernel/config/usb_gadget ]; then
+        code 2 "no /sys/kernel/config/usb_gadget"
+        save
+        exit 1
+fi
+
+# ---- wait for UDC
+n=0
+while [ -z "$(ls /sys/class/udc 2>/dev/null)" ] && [ $n -lt 20 ]; do
+        sleep 1
+        n=$((n + 1))
+done
+UDC_NAME=$(ls /sys/class/udc 2>/dev/null | head -n1)
+if [ -z "$UDC_NAME" ]; then
+        code 1 "no UDC after ${n}s"
+        log "--- /sys/class/udc ---"
+        ls -la /sys/class/udc >> $LOG 2>&1
+        log "--- udc platform devices ---"
+        ls /sys/bus/platform/devices/ | grep -i -E 'udc|usbc|usb' >> $LOG 2>&1
+        log "--- of_node compat ---"
+        for d in /sys/bus/platform/devices/*udc* /sys/bus/platform/devices/*usbc*; do
+                [ -e "$d" ] || continue
+                log "$d driver=$(readlink -f $d/driver 2>/dev/null) compat=$(cat $d/of_node/compatible 2>/dev/null)"
+        done
+        log "--- dmesg usb/udc ---"
+        dmesg | grep -i -E "udc|sunxi_usb|sunxi-udc|gadget|usbc|musb|otg" | tail -n 40 >> $LOG
+        [ -d /mnt/tf ] && dmesg > /mnt/tf/dmesg-usb.txt 2>/dev/null
+        save
+        exit 1
+fi
+log "using UDC $UDC_NAME (waited ${n}s)"
+
+# ---- minimal ACM gadget
+G=/sys/kernel/config/usb_gadget/t113
+mkdir -p "$G" 2>>$LOG
+cd "$G" || { code 3 "cd $G failed"; save; exit 1; }
+
+echo 0x1d6b > idVendor 2>>$LOG
+echo 0x0104 > idProduct 2>>$LOG
+echo 0x0100 > bcdDevice 2>>$LOG
+echo 0x0200 > bcdUSB 2>>$LOG
+
+mkdir -p strings/0x409 2>>$LOG
+echo "T113I-0001" > strings/0x409/serialnumber 2>>$LOG
+echo "Allwinner" > strings/0x409/manufacturer 2>>$LOG
+echo "T113i Headless" > strings/0x409/product 2>>$LOG
+
+mkdir -p configs/c.1/strings/0x409 2>>$LOG
+echo "acm" > configs/c.1/strings/0x409/configuration 2>>$LOG
+
+mkdir -p functions/acm.usb0 2>>$LOG
+if [ ! -d functions/acm.usb0 ]; then
+        code 4 "functions/acm.usb0 missing"
+        save
+        exit 1
+fi
+ln -s functions/acm.usb0 configs/c.1/acm.usb0 2>>$LOG
+if [ ! -L configs/c.1/acm.usb0 ] && [ ! -e configs/c.1/acm.usb0 ]; then
+        code 4 "link acm failed"
+        save
+        exit 1
+fi
+
+code 5 "binding UDC $UDC_NAME"
+log "binding UDC $UDC_NAME"
+echo "$UDC_NAME" > UDC 2>>$LOG
+bind_rc=$?
+log "bind rc=$bind_rc UDC=[$(cat UDC 2>&1)]"
+if [ "$bind_rc" -ne 0 ]; then
+        code 5 "bind failed rc=$bind_rc"
+        dmesg | tail -n 40 >> $LOG
+        save
+        exit 1
+fi
+code 6 "bound OK"
+save
+
+# ---- network + shell over ttyGS0
+n=0
+while [ ! -e /sys/class/net/usb0 ] && [ $n -lt 10 ]; do
+        sleep 1
+        n=$((n + 1))
+done
+log "usb0 present: $([ -e /sys/class/net/usb0 ] && echo yes || echo no)"
+if [ -e /sys/class/net/usb0 ]; then
+        ip link set usb0 up 2>>$LOG
+        ip addr add 192.168.7.1/24 dev usb0 2>>$LOG
+fi
+
+log "ttyGS: $(ls /dev/ttyGS* 2>&1 | tr '\n' ' ')"
+if [ -c /dev/ttyGS0 ]; then
+        setsid sh -c 'exec sh </dev/ttyGS0 >/dev/ttyGS0 2>&1' &
+        log "shell started on ttyGS0"
+fi
+log "done"
+save
+exit 0

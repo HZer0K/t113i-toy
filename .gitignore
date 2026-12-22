@@ -1,0 +1,36 @@
+# WorkBuddy internal data
+.workbuddy/
+.screenshots/
+
+# Build outputs and firmware images (large binaries)
+t113-custom/out/
+*.img
+*.ubifs
+*.bin
+*.gz
+*.xz
+*.bz2
+*.tar
+*.zip
+*.exe
+
+# Unpacked / extracted trees (regenerable from the official image)
+t113-custom/official_r6_unpack/
+t113-custom/ours_unpack/
+t113-custom/official_r6_rootfs/
+t113-custom/r6cast/verify/
+t113-custom/r6cast/r6root*/
+t113-custom/r6cast/fbcast
+t113-tools/dl/
+t113-sdk-diff/overlay/buildroot/buildroot-201902/dl/
+
+# Downloaded blobs and docs (too big for git)
+t113-tools/*.pdf
+t113-tools/*.img
+
+# Logs and screenshots
+*.log
+*.png
+*.jpg
+*.jpeg
+*.bmp

@@ -1,0 +1,3 @@
+#!/bin/sh
+# No-op: superseded by S33wifi-ap (background WiFi bring-up).
+exit 0

@@ -1,0 +1,7 @@
+#!/bin/sh
+# v11: serial-console diagnostic mode (console=ttyS0 + ttyS2 @115200).
+# PB0/PB1 (LED26/LED18) are now UART2 console pins -> do NOT export GPIO32/33
+# and do NOT unbind uart2 here (that would kill the console).
+# Old LED26 code protocol (v6-v10) is kept in git-like history only.
+echo "[S02gpio-blink] disabled in v11 (uart2 console mode), uptime=$(cut -d' ' -f1 /proc/uptime)" > /dev/console 2>/dev/null
+exit 0

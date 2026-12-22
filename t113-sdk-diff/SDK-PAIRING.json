@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "release_tag": "hdmi-r6-demo-20261214",
+  "source_commit": "9cb64b6c3a19fd1b0ec16626176d36d385e70db5",
+  "source_repository": "https://github.com/dshanpi/mCore-T113i_TinaSDK5",
+  "image_filename": "T113i_TEST_PLUS_HDMI_CarPlay_R6_DEMO.img",
+  "image_sha256": "2f3d07d7ccc882d3dc64ff09e4f46655ef004eb4cd199e99ddc1182643d1d169",
+  "base_sdk": {
+    "name": "Allwinner Tina SDK",
+    "version": "Tina SDK working baseline; exact 122 component revisions in meta/source-manifest.xml; historical labels Tina 5.1 v1.2 / 5.1.2 are not a unique identifier",
+    "manifest": "meta/source-manifest.xml",
+    "manifest_sha256": "14a81e3003d3a03b781cc4fd2ab9392f889077df6e9a3b352797387e45513569",
+    "acquisition": "Download the Tina5 base SDK from the user-designated 100ask forum entry, then apply this TEST PLUS overlay. Do not stack the separate T113s3-Pro board patch from that post. The linked SDK archive has not been downloaded and compared component-by-component in this release task; check it against the fixed manifest before applying.",
+    "source_url": "https://forums.100ask.net/t/topic/7393",
+    "linked_archive_component_match_verified": false
+  },
+  "external_source": {
+    "repository": "https://github.com/UnmetDecade/AllPlay",
+    "commit": "9086b0d52c22e3cde3ff8e80872d9fba4590fb71"
+  },
+  "build_instructions": "GETTING_STARTED.md",
+  "clean_sdk_full_build_verified": false,
+  "byte_identical_image_rebuild_verified": false,
+  "private_assets_included": false,
+  "archive_additions": [
+    "GETTING_STARTED.md",
+    "SDK-PAIRING.json",
+    "scripts/check_sdk_baseline.py"
+  ]
+}

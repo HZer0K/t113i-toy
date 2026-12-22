@@ -1,0 +1,20 @@
+{
+  "configurations": [
+    {
+      "name": "T113 用户态 (buildroot arm-linux-gnueabi, GCC 7.3)",
+      "compilerPath": "/home/hxk/project/T113/100ASK_T113s3-PRO_TinaSDK5/out/t113_i/dshanpi_mcorew/buildroot/buildroot/host/bin/arm-linux-gnueabi-gcc",
+      "intelliSenseMode": "linux-gcc-arm",
+      "cStandard": "gnu11",
+      "cppStandard": "gnu++14",
+      "includePath": [
+        "${workspaceFolder}/**",
+        "/home/hxk/project/T113/100ASK_T113s3-PRO_TinaSDK5/out/t113_i/dshanpi_mcorew/buildroot/buildroot/staging/usr/include",
+        "/home/hxk/project/T113/100ASK_T113s3-PRO_TinaSDK5/out/t113_i/dshanpi_mcorew/buildroot/buildroot/host/arm-buildroot-linux-gnueabi/sysroot/usr/include"
+      ],
+      "defines": [
+        "_GNU_SOURCE"
+      ]
+    }
+  ],
+  "version": 4
+}

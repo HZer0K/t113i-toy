@@ -1,0 +1,40 @@
+#!/bin/sh
+# v12 minimal baseline: LED25 (PB6 gpio38) steady ON = this script ran;
+# LED26 (PB0 gpio32) 2s ON / 2s OFF heartbeat = userland loop alive.
+# No dependency on TF card, no tty writes, no blocking mount.
+LOG=/tmp/heartbeat.log
+: > $LOG 2>/dev/null
+
+[ -d /sys/class/gpio ] || mount -t sysfs none /sys 2>>$LOG
+
+# release uart2 pins (PB0/PB1) so they can be GPIO
+for d in /sys/bus/platform/devices/*2500800* /sys/bus/platform/devices/uart2; do
+    [ -e "$d" ] || continue
+    drv=$(basename "$(readlink -f "$d/driver" 2>/dev/null)" 2>/dev/null)
+    if [ -n "$drv" ] && [ -e "/sys/bus/platform/drivers/$drv/unbind" ]; then
+        echo "$(basename "$d")" > "/sys/bus/platform/drivers/$drv/unbind" 2>>$LOG
+    fi
+done
+
+for g in 32 38; do
+    [ -d /sys/class/gpio/gpio$g ] || echo $g > /sys/class/gpio/export 2>>$LOG
+    if [ -d /sys/class/gpio/gpio$g ]; then
+        echo out > /sys/class/gpio/gpio$g/direction 2>>$LOG
+        echo 1 > /sys/class/gpio/gpio$g/value 2>>$LOG
+    fi
+done
+
+echo "start uptime=$(cut -d' ' -f1 /proc/uptime) mmc=$(ls /dev/mmcblk* 2>/dev/null | tr '\n' ' ')" >> $LOG
+
+# LED25 steady ON (active low: 0 = lit)
+echo 0 > /sys/class/gpio/gpio38/value 2>/dev/null
+
+(
+    while :; do
+        echo 0 > /sys/class/gpio/gpio32/value 2>/dev/null
+        sleep 2
+        echo 1 > /sys/class/gpio/gpio32/value 2>/dev/null
+        sleep 2
+    done
+) &
+exit 0

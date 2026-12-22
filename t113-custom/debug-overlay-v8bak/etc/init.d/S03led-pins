@@ -1,0 +1,22 @@
+#!/bin/sh
+# Export status LED on UART3 pin: PB6 = LED25 (gpio 38), PB7 = LED17 (gpio 39).
+# Active low: value 0 = lit, 1 = dark. Keep both dark here; S50 lights LED25.
+LOG=/tmp/led-pins.log
+: > $LOG
+
+for d in /sys/bus/platform/devices/*2500c00* /sys/bus/platform/devices/uart3; do
+    [ -e "$d" ] || continue
+    drv=$(basename "$(readlink -f "$d/driver" 2>/dev/null)" 2>/dev/null)
+    if [ -n "$drv" ] && [ -e "/sys/bus/platform/drivers/$drv/unbind" ]; then
+        echo "$(basename "$d")" > "/sys/bus/platform/drivers/$drv/unbind" 2>>$LOG
+    fi
+done
+
+for g in 38 39; do
+    [ -d /sys/class/gpio/gpio$g ] || echo $g > /sys/class/gpio/export 2>>$LOG
+    if [ -d /sys/class/gpio/gpio$g ]; then
+        echo out > /sys/class/gpio/gpio$g/direction 2>>$LOG
+        echo 1 > /sys/class/gpio/gpio$g/value 2>>$LOG
+    fi
+done
+exit 0

@@ -1,0 +1,73 @@
+#!/bin/sh
+# LED map (0 = lit, 1 = dark; active low, ~0.6mA so dim):
+#   LED26 PB0 gpio32 : master status blinker (TWO bursts per cycle)
+#   LED25 PB6 gpio38 : steady ON = S50 usb-gadget script reached (driven by S50)
+#   LED18 PB1 gpio33 : unused, kept dark
+#
+# LED26 protocol (one cycle):
+#   burst A = USB gadget code: N pulses (1s ON / 1s OFF) -> 6s dark
+#   burst B = WiFi code      : M pulses (1s ON / 1s OFF) -> 6s dark
+#   A=0 or B=0 means "not ready / absent" (that burst is skipped, long dark).
+#
+# USB code (/tmp/usb-code, written by S50usb-gadget):
+#   1 = no UDC in /sys/class/udc (sunxi-udc did not register / probe failed)
+#   2 = configfs / usb_gadget dir missing (configfs mount failed)
+#   3 = gadget dir mkdir/cd failed
+#   4 = acm.usb0 function create or symlink failed
+#   5 = binding UDC (write UDC / failed)  <-- if stuck on 5 forever: bind hangs/fails
+#   6 = bound OK (PC should enumerate a COM port)
+#   0 = S50 not reached yet (LED26 steady ON while both codes are 0)
+#
+# WiFi code (/tmp/wifi-code, written by S33wifi-ap background job):
+#   1 = aic8800 .ko not found for running kernel
+#   2 = insmod failed (or still stuck in insmod)
+#   3 = modules loaded but wlan0 did not appear
+#   4 = wlan0 present but hostapd failed (or stuck in hostapd)
+#   5 = hostapd started OK, AP T113i-Diag should be visible
+LOG=/tmp/gpio-blink.log
+: > $LOG
+led32() { echo "$1" > /sys/class/gpio/gpio32/value 2>/dev/null; }
+pulse() {
+    n=$1
+    i=0
+    while [ $i -lt "$n" ]; do
+        led32 0; sleep 1
+        led32 1; sleep 1
+        i=$((i + 1))
+    done
+}
+getn() { v=$(cat "$1" 2>/dev/null); case "$v" in ''|*[!0-9]*) echo 0 ;; *) echo "$v" ;; esac; }
+
+# release UART2 pins (PB0/PB1) so they can be GPIO
+for d in /sys/bus/platform/devices/*2500800* /sys/bus/platform/devices/uart2; do
+    [ -e "$d" ] || continue
+    drv=$(basename "$(readlink -f "$d/driver" 2>/dev/null)" 2>/dev/null)
+    if [ -n "$drv" ] && [ -e "/sys/bus/platform/drivers/$drv/unbind" ]; then
+        echo "$(basename "$d")" > "/sys/bus/platform/drivers/$drv/unbind" 2>>$LOG
+    fi
+done
+
+for g in 32 33; do
+    [ -d /sys/class/gpio/gpio$g ] || echo $g > /sys/class/gpio/export 2>>$LOG
+    if [ -d /sys/class/gpio/gpio$g ]; then
+        echo out > /sys/class/gpio/gpio$g/direction 2>>$LOG
+        echo 1 > /sys/class/gpio/gpio$g/value 2>>$LOG
+    fi
+done
+
+(
+    while :; do
+        a=$(getn /tmp/usb-code)
+        b=$(getn /tmp/wifi-code)
+        if [ "$a" = 0 ] && [ "$b" = 0 ]; then
+            led32 0
+            sleep 1
+            continue
+        fi
+        if [ "$a" != 0 ]; then pulse "$a"; else sleep 1; fi
+        led32 1; sleep 6
+        if [ "$b" != 0 ]; then pulse "$b"; else sleep 1; fi
+        led32 1; sleep 6
+    done
+) &
+exit 0

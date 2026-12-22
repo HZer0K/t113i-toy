@@ -1,0 +1,84 @@
+#!/bin/sh
+# Headless access over the single Type-C (USB0 OTG) port:
+# CDC-ACM serial (Windows COM / Linux ttyACM) + RNDIS network (Windows RNDIS NIC).
+# Disable at runtime by creating /etc/t113-usb-gadget.disabled.
+
+UDC_NAME=4100000.udc-controller
+GADGET_DIR=/sys/kernel/config/usb_gadget/t113
+NET_IP=192.168.7.1
+
+if [ -f /etc/t113-usb-gadget.disabled ]; then
+    exit 0
+fi
+
+mountpoint -q /sys/kernel/config || mount -t configfs none /sys/kernel/config
+
+n=0
+while [ ! -e "/sys/class/udc/$UDC_NAME" ] && [ "$n" -lt 30 ]; do
+    sleep 1
+    n=$((n + 1))
+done
+if [ ! -e "/sys/class/udc/$UDC_NAME" ]; then
+    echo "usb-gadget: UDC $UDC_NAME not found"
+    exit 1
+fi
+
+mkdir -p "$GADGET_DIR"
+cd "$GADGET_DIR" || exit 1
+
+echo 0x1d6b > idVendor
+echo 0x0104 > idProduct
+echo 0x0100 > bcdDevice
+echo 0x0200 > bcdUSB
+
+mkdir -p strings/0x409
+echo "T113I-0001" > strings/0x409/serialnumber
+echo "Allwinner" > strings/0x409/manufacturer
+echo "T113i Headless Gadget" > strings/0x409/product
+
+mkdir -p configs/c.1/strings/0x409
+echo "serial+rndis" > configs/c.1/strings/0x409/configuration
+echo 250 > configs/c.1/MaxPower
+
+mkdir -p functions/acm.usb0
+mkdir -p functions/rndis.usb0
+echo "02:11:22:33:44:55" > functions/rndis.usb0/dev_addr
+echo "02:66:77:88:99:aa" > functions/rndis.usb0/host_addr
+
+mkdir -p os_desc
+echo 1 > os_desc/use
+echo 0xcd > os_desc/b_vendor_code
+echo MSFT100 > os_desc/qw_sign
+echo "RNDIS" > functions/rndis.usb0/os_desc/interface.rndis/compatible_id
+echo "5162001" > functions/rndis.usb0/os_desc/interface.rndis/sub_compatible_id
+
+ln -sf functions/acm.usb0 configs/c.1/acm.usb0
+ln -sf functions/rndis.usb0 configs/c.1/rndis.usb0
+ln -sf configs/c.1 os_desc/c.1
+
+echo "$UDC_NAME" > UDC
+
+# Bring up the RNDIS netdev and serve DHCP to the USB host.
+n=0
+while [ ! -e /sys/class/net/usb0 ] && [ "$n" -lt 20 ]; do
+    sleep 1
+    n=$((n + 1))
+done
+if [ -e /sys/class/net/usb0 ]; then
+    ip link set usb0 up
+    ip addr add "$NET_IP/24" dev usb0 2>/dev/null
+    if command -v dnsmasq >/dev/null 2>&1; then
+        dnsmasq --conf-file=/dev/null --interface=usb0 --bind-interfaces \
+            --dhcp-range=192.168.7.10,192.168.7.20,255.255.255.0,12h \
+            --pid-file=/var/run/dnsmasq-usb.pid --leasefile-ro
+    fi
+fi
+
+# Root shell on the CDC-ACM port.
+if [ -c /dev/ttyGS0 ]; then
+    if command -v setsid >/dev/null 2>&1; then
+        setsid sh -c 'exec sh </dev/ttyGS0 >/dev/ttyGS0 2>&1' &
+    else
+        sh -c 'exec sh </dev/ttyGS0 >/dev/ttyGS0 2>&1' &
+    fi
+fi

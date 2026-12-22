@@ -1,0 +1,89 @@
+#!/bin/sh
+# Early boot snapshot + robust background TF mount (v8).
+# v7 left no file on a FAT32 card, so v8:
+#   - never blocks rcS on mount (mount runs in a detached background loop)
+#   - retries /dev/mmcblk0p1, whole-disk /dev/mmcblk0, mmcblk1* for up to 6 minutes
+#   - records every mount attempt/error and mmc state to /tmp/tf-mount.err
+#   - syncs all /tmp logs + dmesg to the card as soon as the mount succeeds
+LOG=/tmp/diag-early.log
+MNT=/mnt/tf
+ERR=/tmp/tf-mount.err
+
+mkdir -p "$MNT"
+{
+        echo "===== early uptime=$(cut -d' ' -f1 /proc/uptime) (v8) ====="
+        echo "cmdline: $(cat /proc/cmdline)"
+        echo "uname: $(uname -a)"
+        echo "configfs fs count: $(grep -c configfs /proc/filesystems)"
+        echo "udc: $(ls /sys/class/udc 2>&1 | tr '\n' ' ')"
+        echo "ttyGS: $(ls /dev/ttyGS* 2>&1 | tr '\n' ' ')"
+        echo "mmcblk: $(ls /dev/mmcblk* 2>&1 | tr '\n' ' ')"
+        echo "block: $(ls /dev/mmcblk* /dev/sd* 2>&1 | tr '\n' ' ')"
+        echo "net: $(ls /sys/class/net 2>&1 | tr '\n' ' ')"
+        echo "mmc dmesg:"
+        dmesg | grep -i -E 'mmc|sunxi-mmc|vfat|FAT-fs|exfat' | tail -n 15
+        echo "mounts:"
+        cat /proc/mounts
+} > $LOG 2>&1
+
+[ -c /dev/ttyS2 ] && cat $LOG > /dev/ttyS2
+
+: > $ERR
+
+# Detached mount retry loop; rcS must not wait for the card.
+(
+        trap '' HUP INT TERM
+        n=0
+        sync_tick=0
+        while [ $n -lt 180 ]; do
+                if ! grep -q " $MNT " /proc/mounts 2>/dev/null; then
+                        for dev in /dev/mmcblk0p1 /dev/mmcblk0 /dev/mmcblk1p1 /dev/mmcblk1; do
+                                [ -b "$dev" ] || continue
+                                echo "[$(cut -d' ' -f1 /proc/uptime)] try $dev" >> $ERR
+                                if mount -t vfat -o rw,utf8=1,shortname=mixed "$dev" "$MNT" 2>>$ERR; then
+                                        echo "MOUNT_OK $dev vfat uptime=$(cut -d' ' -f1 /proc/uptime)" >> $ERR
+                                        break
+                                fi
+                                if mount -t vfat -o rw "$dev" "$MNT" 2>>$ERR; then
+                                        echo "MOUNT_OK $dev vfat-simple uptime=$(cut -d' ' -f1 /proc/uptime)" >> $ERR
+                                        break
+                                fi
+                                if mount -t exfat -o rw "$dev" "$MNT" 2>>$ERR; then
+                                        echo "MOUNT_OK $dev exfat uptime=$(cut -d' ' -f1 /proc/uptime)" >> $ERR
+                                        break
+                                fi
+                                if mount -t auto -o rw "$dev" "$MNT" 2>>$ERR; then
+                                        echo "MOUNT_OK $dev auto uptime=$(cut -d' ' -f1 /proc/uptime)" >> $ERR
+                                        break
+                                fi
+                        done
+                        if ! grep -q " $MNT " /proc/mounts 2>/dev/null; then
+                                if [ $((n % 5)) -eq 0 ]; then
+                                        echo "[$(cut -d' ' -f1 /proc/uptime)] still no tf (n=$n) devs=[$(ls /dev/mmcblk* 2>/dev/null | tr '\n' ' ')]" >> $ERR
+                                fi
+                                sleep 2
+                                n=$((n + 1))
+                                continue
+                        fi
+                fi
+                # mounted: snapshot logs to the card (repeat every ~5s)
+                if [ $sync_tick -eq 0 ]; then
+                        echo "===== tf mounted at uptime=$(cut -d' ' -f1 /proc/uptime) =====" >> $MNT/mount-info.log 2>/dev/null
+                        cat $LOG >> $MNT/mount-info.log 2>/dev/null
+                        cat $ERR >> $MNT/mount-info.log 2>/dev/null
+                        cat /proc/mounts >> $MNT/mount-info.log 2>/dev/null
+                fi
+                for f in /tmp/diag-early.log /tmp/diag-late.log /tmp/usb-gadget.log /tmp/wifi-ap.log /tmp/gpio-blink.log /tmp/led-pins.log /tmp/tf-mount.err; do
+                        [ -f "$f" ] && cp -f "$f" "$MNT/$(basename $f)" 2>/dev/null
+                done
+                dmesg > $MNT/dmesg-full.txt 2>/dev/null
+                lsmod > $MNT/lsmod.txt 2>/dev/null
+                echo "ok $(cut -d' ' -f1 /proc/uptime)" > $MNT/DONE.txt
+                sync
+                sync_tick=$((sync_tick + 1))
+                sleep 5
+                n=$((n + 1))
+        done
+) </dev/null >/dev/null 2>&1 &
+
+exit 0

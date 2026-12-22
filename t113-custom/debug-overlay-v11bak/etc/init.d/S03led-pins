@@ -1,0 +1,6 @@
+#!/bin/sh
+# v11: serial-console diagnostic mode.
+# PB6/PB7 (LED25/LED17) belong to uart3 which is status=okay in board.dts;
+# do NOT unbind uart3 or export GPIO38/39 anymore. Serial log replaces LED codes.
+echo "[S03led-pins] disabled in v11 (serial console mode), uptime=$(cut -d' ' -f1 /proc/uptime)" > /dev/console 2>/dev/null
+exit 0

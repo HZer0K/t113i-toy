@@ -1,0 +1,107 @@
+#!/bin/sh
+# Launcher: WiFi bring-up runs in the BACKGROUND so it never blocks S50 (USB).
+# Result -> /tmp/wifi-code (decoded by LED26 blinker) and logs -> /tmp/wifi-ap.log
+# plus /mnt/tf/wifi-ap.log when a FAT32 TF card is mounted.
+#   1 = aic8800 .ko not found for running kernel
+#   2 = insmod failed (or stuck in insmod)
+#   3 = modules loaded but wlan0 did not appear
+#   4 = wlan0 present but hostapd failed (or stuck in hostapd)
+#   5 = hostapd started OK -> SSID T113i-Diag / pass t113diag2026
+LOG=/tmp/wifi-ap.log
+: > $LOG
+TFLOG=/mnt/tf/wifi-ap.log
+[ -d /mnt/tf ] && echo "=== wifi log v7 ===" > $TFLOG 2>/dev/null
+(
+    wlog() { echo "$*" >> $LOG; [ -d /mnt/tf ] && echo "$*" >> $TFLOG 2>/dev/null; }
+    wcode() { echo "$1" > /tmp/wifi-code; wlog "WCODE=$1 $2"; }
+
+    wlog "=== wifi bg start uptime=$(cut -d' ' -f1 /proc/uptime) ==="
+    release=$(uname -r)
+    wlog "release=$release modules=[$(ls /lib/modules 2>&1 | tr '\n' ' ')]"
+    wcode 2 "insmod start"
+    for m in aic8800_bsp aic8800_fdrv; do
+        [ -d /sys/module/$m ] && { wlog "$m already loaded"; continue; }
+        f=""
+        for base in "$release" "${release%+}"; do
+            if [ -r /lib/modules/$base/$m.ko ]; then
+                f=/lib/modules/$base/$m.ko
+                break
+            fi
+        done
+        if [ -z "$f" ]; then
+            wcode 1 "module $m.ko not found for $release"
+            ls /lib/modules/*/ 2>&1 >> $LOG
+            exit 0
+        fi
+        wlog "insmod $f"
+        if ! insmod "$f" >> $LOG 2>&1; then
+            wcode 2 "insmod $m failed"
+            dmesg | tail -n 20 >> $LOG
+            [ -d /mnt/tf ] && dmesg > /mnt/tf/dmesg-wifi.txt 2>/dev/null
+            exit 0
+        fi
+        wlog "insmod $m ok"
+    done
+
+    wcode 3 "modules loaded, waiting for wlan0"
+    n=0
+    while [ ! -d /sys/class/net/wlan0 ] && [ $n -lt 20 ]; do
+        sleep 1
+        n=$((n + 1))
+    done
+    if [ ! -d /sys/class/net/wlan0 ]; then
+        wcode 3 "wlan0 missing after ${n}s; net=[$(ls /sys/class/net | tr '\n' ' ')]"
+        [ -d /mnt/tf ] && { dmesg > /mnt/tf/dmesg-wifi.txt 2>/dev/null; sync; }
+        exit 0
+    fi
+    wlog "wlan0 present after ${n}s"
+
+    rfkill unblock wifi >> $LOG 2>&1
+    rfkill unblock all >> $LOG 2>&1
+    killall wpa_supplicant wpa_cli dhcpcd hostapd dnsmasq 2>/dev/null
+    sleep 1
+    ip link set wlan0 up >> $LOG 2>&1
+
+    RUN=/tmp/t113-ap
+    rm -rf $RUN
+    mkdir -p $RUN/ctrl
+    cat > $RUN/ap.conf <<EOF
+interface=wlan0
+driver=nl80211
+ctrl_interface=$RUN/ctrl
+ssid=T113i-Diag
+hw_mode=a
+channel=36
+ieee80211n=1
+wmm_enabled=1
+wpa=2
+wpa_key_mgmt=WPA-PSK
+rsn_pairwise=CCMP
+wpa_passphrase=t113diag2026
+EOF
+
+    wcode 4 "starting hostapd"
+    hostapd -B -P $RUN/ap.pid $RUN/ap.conf >> $LOG 2>&1
+    HOSTAPD_RC=$?
+    wlog "hostapd rc=$HOSTAPD_RC"
+    sleep 2
+    ip addr add 192.168.53.1/24 dev wlan0 >> $LOG 2>&1
+    dnsmasq --conf-file=/dev/null --port=0 --interface=wlan0 --bind-interfaces \
+        --dhcp-range=192.168.53.20,192.168.53.35,255.255.255.0,12h \
+        --pid-file=$RUN/dns.pid --dhcp-leasefile=$RUN/leases >> $LOG 2>&1
+    wlog "dnsmasq rc=$?"
+
+    if [ "$HOSTAPD_RC" -eq 0 ]; then
+        wcode 5 "AP T113i-Diag up, board 192.168.53.1"
+    else
+        wcode 4 "hostapd failed rc=$HOSTAPD_RC"
+    fi
+    sleep 1
+    ip -4 addr show dev wlan0 >> $LOG 2>&1
+    wlog "hostapd pid=$(pidof hostapd) dnsmasq pid=$(pidof dnsmasq)"
+    wlog "=== done ==="
+    cp $LOG /root/wifi-ap.log 2>/dev/null
+    [ -d /mnt/tf ] && sync
+    exit 0
+) &
+exit 0

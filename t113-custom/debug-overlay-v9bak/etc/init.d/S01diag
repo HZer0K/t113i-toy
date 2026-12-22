@@ -1,0 +1,105 @@
+#!/bin/sh
+# Early boot snapshot + robust TF mount + MMC state code (v9).
+# v8 wrote nothing to a FAT32 card, so v9 records WHY on LED25 (/tmp/mmc-code):
+#   1 = S01diag reached (initial)
+#   2 = no /sys/class/mmc_host -> sdc0 driver / DTB not present
+#   3 = mmc_host present, no /dev/mmcblk* -> card not detected (CD gpio/power/slot)
+#   4 = /dev/mmcblk* present but every mount attempt failed (filesystem/mount)
+#   5 = TF mounted OK (logs dumped to /mnt/tf)
+# Notes:
+#   - background mount worker is launched FIRST, before any logging, and never
+#     blocks rcS; no ttyS2 writes here (avoid blocking on a serial console).
+#   - tries /dev/mmcblk0p1, whole card /dev/mmcblk0, mmcblk1* for up to ~8 min.
+MNT=/mnt/tf
+LOG=/tmp/diag-early.log
+ERR=/tmp/tf-mount.err
+
+mkdir -p "$MNT"
+echo 1 > /tmp/mmc-code
+: > $ERR
+
+(
+        trap '' HUP INT TERM
+        n=0
+        while [ $n -lt 240 ]; do
+                if ! grep -q " $MNT " /proc/mounts 2>/dev/null; then
+                        hosts=$(ls -d /sys/class/mmc_host/mmc* 2>/dev/null | tr '\n' ' ')
+                        blks=$(ls /dev/mmcblk* 2>/dev/null | tr '\n' ' ')
+                        if [ -z "$hosts" ]; then
+                                echo 2 > /tmp/mmc-code
+                        elif [ -z "$blks" ]; then
+                                echo 3 > /tmp/mmc-code
+                        else
+                                echo 4 > /tmp/mmc-code
+                                for dev in /dev/mmcblk0p1 /dev/mmcblk0 /dev/mmcblk1p1 /dev/mmcblk1; do
+                                        [ -b "$dev" ] || continue
+                                        echo "[$(cut -d' ' -f1 /proc/uptime)] try $dev" >> $ERR
+                                        if mount -t vfat -o rw,utf8=1,shortname=mixed "$dev" "$MNT" 2>>$ERR; then
+                                                echo "MOUNT_OK $dev vfat uptime=$(cut -d' ' -f1 /proc/uptime)" >> $ERR
+                                                echo 5 > /tmp/mmc-code
+                                                break
+                                        fi
+                                        if mount -t vfat -o rw "$dev" "$MNT" 2>>$ERR; then
+                                                echo "MOUNT_OK $dev vfat-simple uptime=$(cut -d' ' -f1 /proc/uptime)" >> $ERR
+                                                echo 5 > /tmp/mmc-code
+                                                break
+                                        fi
+                                        if mount -t exfat -o rw "$dev" "$MNT" 2>>$ERR; then
+                                                echo "MOUNT_OK $dev exfat uptime=$(cut -d' ' -f1 /proc/uptime)" >> $ERR
+                                                echo 5 > /tmp/mmc-code
+                                                break
+                                        fi
+                                        if mount -t auto -o rw "$dev" "$MNT" 2>>$ERR; then
+                                                echo "MOUNT_OK $dev auto uptime=$(cut -d' ' -f1 /proc/uptime)" >> $ERR
+                                                echo 5 > /tmp/mmc-code
+                                                break
+                                        fi
+                                done
+                                if [ $((n % 10)) -eq 0 ]; then
+                                        echo "[$(cut -d' ' -f1 /proc/uptime)] still no tf host=[$hosts] blk=[$blks]" >> $ERR
+                                fi
+                        fi
+                        if ! grep -q " $MNT " /proc/mounts 2>/dev/null; then
+                                sleep 2
+                                n=$((n + 1))
+                                continue
+                        fi
+                fi
+                # mounted: dump logs to the card repeatedly (~every 6s)
+                echo 5 > /tmp/mmc-code
+                if [ $((n % 3)) -eq 0 ]; then
+                        echo "=== tf mounted uptime=$(cut -d' ' -f1 /proc/uptime) host=[$(ls -d /sys/class/mmc_host/mmc* 2>/dev/null | tr '\n' ' ')] blk=[$(ls /dev/mmcblk* 2>/dev/null | tr '\n' ' ')] ===" >> $MNT/mount-info.log 2>/dev/null
+                        cat $LOG >> $MNT/mount-info.log 2>/dev/null
+                        cat $ERR >> $MNT/mount-info.log 2>/dev/null
+                        cat /proc/mounts >> $MNT/mount-info.log 2>/dev/null
+                fi
+                for f in /tmp/diag-early.log /tmp/diag-late.log /tmp/usb-gadget.log /tmp/wifi-ap.log /tmp/gpio-blink.log /tmp/led-pins.log /tmp/tf-mount.err; do
+                        [ -f "$f" ] && cp -f "$f" "$MNT/$(basename $f)" 2>/dev/null
+                done
+                dmesg > $MNT/dmesg-full.txt 2>/dev/null
+                lsmod > $MNT/lsmod.txt 2>/dev/null
+                echo "ok $(cut -d' ' -f1 /proc/uptime)" > $MNT/DONE.txt
+                sync
+                sleep 2
+                n=$((n + 1))
+        done
+) </dev/null >/dev/null 2>&1 &
+
+# Early snapshot only to /tmp (never to ttyS2 here).
+{
+        echo "===== early uptime=$(cut -d' ' -f1 /proc/uptime) (v9) ====="
+        echo "cmdline: $(cat /proc/cmdline)"
+        echo "uname: $(uname -a)"
+        echo "mmc_host: $(ls -d /sys/class/mmc_host/* 2>&1 | tr '\n' ' ')"
+        echo "mmc_dev: $(ls /sys/bus/mmc/devices 2>&1 | tr '\n' ' ')"
+        echo "mmcblk: $(ls /dev/mmcblk* 2>&1 | tr '\n' ' ')"
+        echo "udc: $(ls /sys/class/udc 2>&1 | tr '\n' ' ')"
+        echo "ttyGS: $(ls /dev/ttyGS* 2>&1 | tr '\n' ' ')"
+        echo "net: $(ls /sys/class/net 2>&1 | tr '\n' ' ')"
+        echo "mmc dmesg:"
+        dmesg | grep -i -E 'mmc|sunxi-mmc|vfat|FAT-fs|exfat|sdc[0-9]|mmc0' | tail -n 20
+        echo "mounts:"
+        cat /proc/mounts
+} > $LOG 2>&1
+
+exit 0

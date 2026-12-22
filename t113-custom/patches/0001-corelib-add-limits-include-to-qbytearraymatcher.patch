@@ -1,0 +1,16 @@
+Fix build with GCC 13 which no longer transitively includes <limits>.
+
+Upstream: https://code.qt.io/cgit/qt/qtbase.git/commit/?id=1c8c0a9b
+
+Signed-off-by: local build fix <local@localhost>
+
+--- a/src/corelib/tools/qbytearraymatcher.h
++++ b/src/corelib/tools/qbytearraymatcher.h
+@@ -40,6 +40,7 @@
+ #define QBYTEARRAYMATCHER_H
+ 
+ #include <QtCore/qbytearray.h>
++#include <limits>
+ 
+ QT_BEGIN_NAMESPACE
+ 

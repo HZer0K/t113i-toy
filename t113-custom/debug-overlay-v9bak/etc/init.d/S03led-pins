@@ -1,0 +1,51 @@
+#!/bin/sh
+# LED25 (PB6 = gpio38): MMC/TF state code, pulses = value of /tmp/mmc-code
+#   N pulses (1s ON / 1s OFF) then 5s dark, repeat.
+#   1 = S01diag reached
+#   2 = no /sys/class/mmc_host (sdc0 driver/DTB missing)
+#   3 = mmc_host ok but no /dev/mmcblk* (card not detected)
+#   4 = /dev/mmcblk* present but mount failed
+#   5 = TF mounted OK
+# LED17 (PB7 = gpio39): kept dark (unreliable on this board).
+LOG=/tmp/led-pins.log
+: > $LOG
+
+for d in /sys/bus/platform/devices/*2500c00* /sys/bus/platform/devices/uart3; do
+    [ -e "$d" ] || continue
+    drv=$(basename "$(readlink -f "$d/driver" 2>/dev/null)" 2>/dev/null)
+    if [ -n "$drv" ] && [ -e "/sys/bus/platform/drivers/$drv/unbind" ]; then
+        echo "$(basename "$d")" > "/sys/bus/platform/drivers/$drv/unbind" 2>>$LOG
+    fi
+done
+
+for g in 38 39; do
+    [ -d /sys/class/gpio/gpio$g ] || echo $g > /sys/class/gpio/export 2>>$LOG
+    if [ -d /sys/class/gpio/gpio$g ]; then
+        echo out > /sys/class/gpio/gpio$g/direction 2>>$LOG
+        echo 1 > /sys/class/gpio/gpio$g/value 2>>$LOG
+    fi
+done
+
+(
+    trap '' HUP INT TERM
+    led38() { echo "$1" > /sys/class/gpio/gpio38/value 2>/dev/null; }
+    while :; do
+        c=$(cat /tmp/mmc-code 2>/dev/null)
+        case "$c" in
+            ''|*[!0-9]*) c=0 ;;
+        esac
+        if [ "$c" -ge 1 ] 2>/dev/null; then
+            i=0
+            while [ $i -lt "$c" ]; do
+                led38 0
+                sleep 1
+                led38 1
+                sleep 1
+                i=$((i + 1))
+            done
+        fi
+        led38 1
+        sleep 5
+    done
+) &
+exit 0

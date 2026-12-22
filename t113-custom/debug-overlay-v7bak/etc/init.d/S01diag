@@ -1,0 +1,37 @@
+#!/bin/sh
+# Early boot snapshot -> /dev/ttyS2 and FAT TF card (/mnt/tf/t113-diag.log).
+# Also leaves the TF card mounted at /mnt/tf so every later script can log there.
+LOG=/tmp/diag-early.log
+{
+        echo "===== early uptime=$(cut -d' ' -f1 /proc/uptime) ====="
+        echo "cmdline: $(cat /proc/cmdline)"
+        echo "uname: $(uname -a)"
+        echo "configfs fs count: $(grep -c configfs /proc/filesystems)"
+        echo "udc: $(ls /sys/class/udc 2>&1 | tr '\n' ' ')"
+        echo "ttyGS: $(ls /dev/ttyGS* 2>&1 | tr '\n' ' ')"
+        echo "mmcblk: $(ls /dev/mmcblk* 2>&1 | tr '\n' ' ')"
+        echo "net: $(ls /sys/class/net 2>&1 | tr '\n' ' ')"
+        echo "mounts:"
+        cat /proc/mounts
+} > $LOG 2>&1
+
+[ -c /dev/ttyS2 ] && cat $LOG > /dev/ttyS2
+
+mkdir -p /mnt/tf
+# try to mount a FAT32 TF card; retry briefly in case mmc is still scanning
+i=0
+while [ $i -lt 15 ]; do
+        for dev in /dev/mmcblk0p1 /dev/mmcblk0; do
+                [ -b $dev ] || continue
+                if mount -t vfat -o utf8=1,shortname=mixed $dev /mnt/tf 2>/dev/null; then
+                        echo "--- tf=$dev mounted (v7) ---" >> /mnt/tf/t113-diag.log
+                        cat $LOG >> /mnt/tf/t113-diag.log
+                        sync
+                        exit 0
+                fi
+        done
+        i=$((i + 1))
+        sleep 1
+done
+echo "no TF card mounted" > /dev/ttyS2 2>/dev/null
+exit 0

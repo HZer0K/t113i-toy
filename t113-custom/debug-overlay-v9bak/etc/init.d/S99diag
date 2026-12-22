@@ -1,0 +1,54 @@
+#!/bin/sh
+# Late boot snapshot -> /dev/ttyS2 and FAT TF card (/mnt/tf/).
+# Copies all /tmp logs and dumps kernel/sysfs state for offline analysis.
+LOG=/tmp/diag-late.log
+{
+        echo "===== late uptime=$(cut -d' ' -f1 /proc/uptime) (v7) ====="
+        echo "--- /tmp/usb-gadget.log ---"
+        cat /tmp/usb-gadget.log 2>&1
+        echo "--- /tmp/wifi-ap.log ---"
+        cat /tmp/wifi-ap.log 2>&1
+        echo "--- /tmp/gpio-blink.log ---"
+        cat /tmp/gpio-blink.log 2>&1
+        echo "--- /tmp/led-pins.log ---"
+        cat /tmp/led-pins.log 2>&1
+        echo "--- /tmp/gadget-code / codes ---"
+        echo "usb=[$(cat /tmp/usb-code 2>&1)] wifi=[$(cat /tmp/wifi-code 2>&1)]"
+        echo "--- udc ---"
+        ls -la /sys/class/udc 2>&1
+        for u in /sys/class/udc/*; do
+                echo "$u state=[$(cat $u/state 2>&1)] name=[$(cat $u/name 2>&1)]"
+        done
+        echo "--- gadget tree ---"
+        find /sys/kernel/config/usb_gadget 2>&1 | head -60
+        echo "gadget UDC file: [$(cat /sys/kernel/config/usb_gadget/t113/UDC 2>&1)]"
+        echo "--- ttyGS ---"
+        ls -l /dev/ttyGS* 2>&1
+        echo "--- net ---"
+        ls /sys/class/net 2>&1
+        ip -o addr 2>&1
+        echo "--- modules ---"
+        lsmod 2>&1
+        echo "--- /lib/modules ---"
+        find /lib/modules -maxdepth 2 2>&1 | head -40
+        echo "--- mounts ---"
+        cat /proc/mounts 2>&1
+        echo "--- dmesg tail 150 ---"
+        dmesg | tail -n 150
+} > $LOG 2>&1
+
+[ -c /dev/ttyS2 ] && cat $LOG > /dev/ttyS2
+
+if grep -q " /mnt/tf " /proc/mounts 2>/dev/null; then
+        cat $LOG >> /mnt/tf/t113-diag.log 2>/dev/null
+        cp /tmp/usb-gadget.log /mnt/tf/usb-gadget.log 2>/dev/null
+        cp /tmp/wifi-ap.log /mnt/tf/wifi-ap.log 2>/dev/null
+        cp /tmp/diag-early.log /mnt/tf/diag-early.log 2>/dev/null
+        cp /tmp/gpio-blink.log /mnt/tf/gpio-blink.log 2>/dev/null
+        cp /tmp/led-pins.log /mnt/tf/led-pins.log 2>/dev/null
+        dmesg > /mnt/tf/dmesg-full.txt 2>/dev/null
+        lsmod > /mnt/tf/lsmod.txt 2>/dev/null
+        echo "completed $(cut -d' ' -f1 /proc/uptime)" > /mnt/tf/DONE.txt
+        sync
+fi
+exit 0
